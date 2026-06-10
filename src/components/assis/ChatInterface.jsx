@@ -131,8 +131,11 @@ export default function ChatInterface({ onClose, scenario = 'businessHours', pro
   const [inputValue, setInputValue] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [phoneNumbers, setPhoneNumbers] = useState({});
+  const [contactTypes, setContactTypes] = useState({});
+  const [sheetMethod, setSheetMethod] = useState(null);
+  const [sheetValue, setSheetValue] = useState('');
   const [hasUserSentMessage, setHasUserSentMessage] = useState(false);
-  const [showWhatsApp, setShowWhatsApp] = useState(true);
+  const [showWhatsApp, setShowWhatsApp] = useState(false);
   const [flashWhatsApp, setFlashWhatsApp] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [showHearts, setShowHearts] = useState(false);
@@ -291,12 +294,10 @@ export default function ChatInterface({ onClose, scenario = 'businessHours', pro
     };
     setMessages(prev => [...prev, aiMessage]);
     
-    // Show WhatsApp continuation after response (but not suggestions - they're one-time only)
-    setShowWhatsApp(true);
-
-    // Flash WhatsApp input if user wants a human agent
+    // Show contact sheet only when user asks for a human agent
     const agentKeywords = ['נציג', 'אדם', 'בן אדם', 'אנושי', 'לדבר עם מישהו', 'עזרה', 'תעזור', 'support', 'human', 'agent', 'מישהו', 'תחבר', 'להתחבר'];
     if (agentKeywords.some(kw => text.toLowerCase().includes(kw))) {
+      setShowWhatsApp(true);
       setFlashWhatsApp(true);
       setTimeout(() => setFlashWhatsApp(false), 4000);
     }
@@ -356,40 +357,43 @@ export default function ChatInterface({ onClose, scenario = 'businessHours', pro
     return topic;
   };
 
-  const handleWhatsAppSubmit = async (messageId, phoneOverride = null) => {
-    const phone = phoneOverride || phoneNumbers[messageId];
-    if (!phone?.trim()) return;
+  const handleWhatsAppSubmit = async (messageId, phoneOverride = null, typeOverride = null) => {
+    const contactType = typeOverride || contactTypes[messageId] || 'phone';
+    const contact = phoneOverride || phoneNumbers[messageId];
+    if (!contact?.trim()) return;
 
-    // Hide WhatsApp input immediately
+    const isEmail = contactType === 'email';
+
     setShowWhatsApp(false);
 
-    // Show summary message
     setIsTyping(true);
     await new Promise(resolve => setTimeout(resolve, 1000));
     setIsTyping(false);
-    
-    // Trigger heart animation
+
     setShowHearts(true);
     setTimeout(() => setShowHearts(false), 2500);
-    
+
     const topic = generateSummary();
     const summaryMsg = {
       id: Date.now(),
-      text: `לפני שנעבור לוואטסאפ, הנה סיכום קצר:\nדיברנו על ${topic}.\nכל המידע הזה עובר עכשיו לנציג האנושי 😊`,
+      text: isEmail
+        ? `לפני שנעביר לנציג, הנה סיכום קצר:\nדיברנו על ${topic}.\nכל המידע הזה עובר עכשיו לנציג האנושי 😊`
+        : `לפני שנעבור לוואטסאפ, הנה סיכום קצר:\nדיברנו על ${topic}.\nכל המידע הזה עובר עכשיו לנציג האנושי 😊`,
       isUser: false,
       timestamp: new Date(),
       isAI: true
     };
     setMessages(prev => [...prev, summaryMsg]);
 
-    // Show confirmation message
     setIsTyping(true);
     await new Promise(resolve => setTimeout(resolve, 800));
     setIsTyping(false);
-    
+
     const confirmationMsg = {
       id: Date.now() + 1,
-      text: "שלחנו לך הודעה בוואטסאפ 😊\nנציג אנושי ימשיך איתך שם",
+      text: isEmail
+        ? `שלחנו לך מייל ל-${contact} 📧\nנציג אנושי יחזור אליך בקרוב`
+        : "שלחנו לך הודעה בוואטסאפ 😊\nנציג אנושי ימשיך איתך שם",
       isUser: false,
       isConfirmation: true,
       timestamp: new Date(),
@@ -397,15 +401,14 @@ export default function ChatInterface({ onClose, scenario = 'businessHours', pro
     };
     setMessages(prev => [...prev, confirmationMsg]);
 
-    // After WhatsApp hand-off, check if account exists and prompt linking
-    if (userIdentity.status === 'guest') {
+    if (userIdentity.status === 'guest' && !isEmail) {
       await new Promise(r => setTimeout(r, 1200));
       setIsTyping(true);
       await new Promise(r => setTimeout(r, 900));
       setIsTyping(false);
 
-      const hasAccount = mockCheckAccount(phone);
-      const waName = mockGetName(phone);
+      const hasAccount = mockCheckAccount(contact);
+      const waName = mockGetName(contact);
       const waAccountMsgId = Date.now() + 20;
       const waAccountMsg = {
         id: waAccountMsgId,
@@ -418,7 +421,7 @@ export default function ChatInterface({ onClose, scenario = 'businessHours', pro
         timestamp: new Date(),
       };
       setMessages(prev => [...prev, waAccountMsg]);
-      setAccountPrompt({ messageId: waAccountMsgId, hasExistingAccount: hasAccount, contact: phone, accountContext: 'whatsapp' });
+      setAccountPrompt({ messageId: waAccountMsgId, hasExistingAccount: hasAccount, contact, accountContext: 'whatsapp' });
     }
   };
 
@@ -1742,8 +1745,7 @@ export default function ChatInterface({ onClose, scenario = 'businessHours', pro
                         className="flex items-center pl-7"
                         style={flashWhatsApp ? { filter: 'drop-shadow(0 0 6px rgba(37,211,102,0.6))' } : {}}
                       >
-                        {userIdentity.status === 'verified' && userIdentity.contact ? (
-                          // Logged-in: show pre-filled phone + green button
+                        {userIdentity.status === 'verified' && userIdentity.contact && (
                           <div className="flex items-center gap-2">
                             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl border" style={{ borderColor: '#EBEBF0', backgroundColor: '#F9FAFB', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
                               <span className="text-[11px]" style={{ color: '#6B7280' }}>📱</span>
@@ -1761,36 +1763,6 @@ export default function ChatInterface({ onClose, scenario = 'businessHours', pro
                                 style={{ filter: 'brightness(0) invert(1)' }}
                               />
                             </button>
-                          </div>
-                        ) : (
-                          // Guest: editable phone input + green button outside
-                          <div className="flex items-center gap-2">
-                            <button
-                              onClick={() => handleWhatsAppSubmit(message.id)}
-                              disabled={!phoneNumbers[message.id]?.trim()}
-                              className="flex items-center gap-1.5 px-3 h-7 rounded-lg flex-shrink-0 hover:scale-105 active:scale-95 transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-                              style={{ backgroundColor: '#25D366', boxShadow: '0 2px 8px rgba(37,211,102,0.35)' }}
-                            >
-                              <span style={{ fontSize: '11px', color: 'white', fontWeight: 500 }}>שלח</span>
-                              <img
-                                src="https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/object/public/base44-prod/public/694e78143f0817c3781bdebb/0d6765d3f_pngwingcom1.png"
-                                alt="WhatsApp"
-                                className="w-3.5 h-3.5 object-contain flex-shrink-0"
-                                style={{ filter: 'brightness(0) invert(1)' }}
-                              />
-                            </button>
-                            <input
-                              type="tel"
-                              placeholder="050-000-0000"
-                              value={phoneNumbers[message.id] || ''}
-                              onChange={(e) => {
-                                const value = e.target.value.replace(/[^\d-]/g, '');
-                                setPhoneNumbers(prev => ({ ...prev, [message.id]: value }));
-                              }}
-                              pattern="[0-9]{3}-[0-9]{3}-[0-9]{4}"
-                              className="flex-1 min-w-0 px-2.5 py-1 bg-white border rounded-lg text-[11px] text-gray-900 focus:outline-none focus:ring-1.5 focus:border-green-300 transition-all font-normal"
-                              style={{ direction: 'ltr', textAlign: 'left', borderColor: '#EBEBF0', color: '#1F2937', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}
-                            />
                           </div>
                         )}
                       </motion.div>
@@ -1831,6 +1803,116 @@ export default function ChatInterface({ onClose, scenario = 'businessHours', pro
         </AnimatePresence>
         <div ref={messagesEndRef} />
       </div>{/* end flex-col messages container */}
+
+      {/* Contact Sheet - floats above composer */}
+      <AnimatePresence>
+        {showWhatsApp && userIdentity.status !== 'verified' && (() => {
+          const isPhone = sheetMethod === 'phone';
+          const phoneValid = sheetValue.replace(/[^\d]/g, '').length >= 9;
+          const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(sheetValue);
+          const canSubmit = isPhone ? phoneValid : emailValid;
+          const latestAssisId = [...messages].reverse().find(m => !m.isUser)?.id;
+          const WA_IMG = 'https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/object/public/base44-prod/public/694e78143f0817c3781bdebb/0d6765d3f_pngwingcom1.png';
+          const WA_FILTER = 'brightness(0) saturate(100%) invert(40%) sepia(60%) saturate(400%) hue-rotate(100deg)';
+          return (
+            <motion.div
+              key="contact-sheet"
+              initial={{ y: 16, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 16, opacity: 0 }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+              className="bg-white px-4 pt-2 pb-3"
+              style={{ borderTop: '1px solid #F0F2F5' }}
+            >
+              {/* Handle */}
+              <div className="flex justify-center mb-3">
+                <button
+                  onClick={() => { setShowWhatsApp(false); setSheetMethod(null); setSheetValue(''); }}
+                  className="w-8 h-1 rounded-full bg-gray-200 hover:bg-gray-300 transition-colors"
+                />
+              </div>
+
+              <AnimatePresence mode="wait">
+                {/* Step 1 — בחירת שיטה */}
+                {!sheetMethod && (
+                  <motion.div key="choose"
+                    initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
+                    transition={{ duration: 0.2 }}
+                    className="flex gap-2"
+                  >
+                    {[
+                      { id: 'phone', label: 'WhatsApp', border: '#BBF7D0', circleBg: '#DCFCE7',
+                        icon: <img src={WA_IMG} alt="WA" className="w-3.5 h-3.5 object-contain" style={{ filter: WA_FILTER }} /> },
+                      { id: 'email', label: 'Email', border: '#BFDBFE', circleBg: '#DBEAFE',
+                        icon: <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="#2563EB"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg> },
+                    ].map(({ id, label, border, circleBg, icon }) => (
+                      <button key={id}
+                        onClick={() => setSheetMethod(id)}
+                        className="flex-1 flex items-center justify-center gap-2 py-2 rounded-lg border transition-all hover:opacity-80 active:scale-[0.98]"
+                        style={{ borderColor: border, height: 32 }}
+                      >
+                        <div className="w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0" style={{ backgroundColor: circleBg }}>
+                          {icon}
+                        </div>
+                        <span className="text-[11px] font-medium text-gray-500">{label}</span>
+                      </button>
+                    ))}
+                  </motion.div>
+                )}
+
+                {/* Step 2 — קלט */}
+                {sheetMethod && (
+                  <motion.div key="input"
+                    initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
+                    transition={{ duration: 0.2 }}
+                    className="flex flex-col gap-2"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => handleWhatsAppSubmit(latestAssisId, sheetValue, sheetMethod)}
+                        disabled={!canSubmit}
+                        className="flex items-center gap-1.5 px-3 rounded-lg flex-shrink-0 transition-all disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 active:scale-95"
+                        style={{ backgroundColor: isPhone ? '#DCFCE7' : '#DBEAFE', height: 32 }}
+                      >
+                        {isPhone
+                          ? <img src={WA_IMG} alt="WA" className="w-3 h-3 object-contain" style={{ filter: WA_FILTER }} />
+                          : <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="#2563EB"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
+                        }
+                        <span style={{ fontSize: '11px', color: isPhone ? '#16A34A' : '#2563EB', fontWeight: 600 }}>שלח</span>
+                      </button>
+                      {isPhone ? (
+                        <div className="flex flex-1 items-center bg-white border rounded-lg overflow-hidden" style={{ borderColor: '#E9EAEC', height: 32 }}>
+                          <div className="flex items-center gap-1 px-2 flex-shrink-0" style={{ fontSize: '10px', color: '#9CA3AF' }}>
+                            <span style={{ fontSize: '12px' }}>🇮🇱</span>
+                            <span className="font-medium">+972</span>
+                            <svg className="w-2 h-2" fill="none" viewBox="0 0 24 24" stroke="#D1D5DB"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" /></svg>
+                          </div>
+                          <div style={{ width: 1, alignSelf: 'stretch', backgroundColor: '#E9EAEC', margin: '5px 0' }} />
+                          <input autoFocus type="tel" placeholder="050-000-0000" value={sheetValue}
+                            onChange={e => setSheetValue(e.target.value.replace(/[^\d-]/g, ''))}
+                            className="flex-1 min-w-0 px-2 bg-transparent text-[11px] text-gray-700 focus:outline-none" style={{ direction: 'ltr' }} />
+                        </div>
+                      ) : (
+                        <div className="flex flex-1 items-center bg-white border rounded-lg overflow-hidden" style={{ borderColor: '#E9EAEC', height: 32 }}>
+                          <input autoFocus type="email" placeholder="you@example.com" value={sheetValue}
+                            onChange={e => setSheetValue(e.target.value)}
+                            className="flex-1 min-w-0 px-2.5 bg-transparent text-[11px] text-gray-700 focus:outline-none" style={{ direction: 'ltr' }} />
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => { setSheetMethod(null); setSheetValue(''); }}
+                      className="text-[10px] text-gray-300 hover:text-gray-400 transition-colors text-center"
+                    >
+                      ← חזרה
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          );
+        })()}
+      </AnimatePresence>
 
       {/* Composer */}
       <div className="px-5 pb-2 pt-2 bg-white relative" style={{ borderTop: '1px solid #D9E6FB' }}>
@@ -1900,4 +1982,4 @@ export default function ChatInterface({ onClose, scenario = 'businessHours', pro
         </div>
         </div>
         );
-        }
+}
